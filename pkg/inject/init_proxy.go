@@ -10,7 +10,7 @@ const proxyInitContainerName = "proxyinit"
 const proxyInitContainerTemplate = `
 {
   "name": "proxyinit",
-  "image": "{{ .ContainerImage }}",
+  "image": {{ jsonString .ContainerImage }},
   "securityContext": {
     "capabilities": {
       "add": [
@@ -25,31 +25,31 @@ const proxyInitContainerTemplate = `
     },
     {
       "name": "APPMESH_IGNORE_UID",
-      "value": "{{ .ProxyUID }}"
+      "value": {{ jsonString .ProxyUID }}
     },
     {
       "name": "APPMESH_ENVOY_INGRESS_PORT",
-      "value": "{{ .ProxyIngressPort }}"
+      "value": {{ jsonString .ProxyIngressPort }}
     },
     {
       "name": "APPMESH_ENVOY_EGRESS_PORT",
-      "value": "{{ .ProxyEgressPort }}"
+      "value": {{ jsonString .ProxyEgressPort }}
     },
     {
       "name": "APPMESH_APP_PORTS",
-      "value": "{{ .AppPorts }}"
+      "value": {{ jsonString .AppPorts }}
     },
     {
       "name": "APPMESH_EGRESS_IGNORED_IP",
-      "value": "{{ .EgressIgnoredIPs }}"
+      "value": {{ jsonString .EgressIgnoredIPs }}
     },
     {
       "name": "APPMESH_EGRESS_IGNORED_PORTS",
-      "value": "{{ .EgressIgnoredPorts }}"
+      "value": {{ jsonString .EgressIgnoredPorts }}
     },
     {
       "name": "APPMESH_ENABLE_IPV6",
-      "value": "{{ .EnableIPV6 }}"
+      "value": {{ jsonString .EnableIPV6 }}
     }
   ]
 }
