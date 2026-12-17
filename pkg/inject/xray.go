@@ -14,7 +14,7 @@ const xrayDaemonContainerName = "xray-daemon"
 const xrayDaemonContainerTemplate = `
 {
   "name": "xray-daemon",
-  "image": "{{ .XRayImage }}",
+  "image": {{ jsonString .XRayImage }},
   "securityContext": {
     "runAsUser": 1337
   },
@@ -28,7 +28,7 @@ const xrayDaemonContainerTemplate = `
   "env": [
     {
       "name": "AWS_REGION",
-      "value": "{{ .AWSRegion }}"
+      "value": {{ jsonString .AWSRegion }}
     }
   ]
 }

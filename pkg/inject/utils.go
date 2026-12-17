@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"text/template"
@@ -15,8 +16,20 @@ const (
 
 var envoyUtilsLogger = ctrl.Log.WithName("envoy-utils")
 
+var templateFuncs = template.FuncMap{
+	"jsonString": jsonString,
+}
+
+func jsonString(v interface{}) (string, error) {
+	b, err := json.Marshal(fmt.Sprint(v))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 func renderTemplate(name string, t string, meta interface{}) (string, error) {
-	tmpl, err := template.New(name).Parse(t)
+	tmpl, err := template.New(name).Funcs(templateFuncs).Parse(t)
 	if err != nil {
 		return "", err
 	}

@@ -1,6 +1,8 @@
 package inject
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -198,6 +200,62 @@ func Test_xrayMutator_mutate(t *testing.T) {
 								Limits: corev1.ResourceList{
 									"cpu":    cpuLimits,
 									"memory": memoryLimits,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "values with JSON special characters are escaped",
+			fields: fields{
+				enabled: true,
+				mutatorConfig: xrayMutatorConfig{
+					awsRegion:             `us-west-2"},{"name":"EXTRA","value":"1`,
+					sidecarCPURequests:    cpuRequests.String(),
+					sidecarMemoryRequests: memoryRequests.String(),
+					xRayImage:             `xray:v1","args":["a","b"],"x":"\`,
+					xRayDaemonPort:        2000,
+				},
+			},
+			args: args{
+				pod: pod,
+			},
+			wantPod: &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "my-ns",
+					Name:      "my-pod",
+				},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "app",
+							Image: "app/v1",
+						},
+						{
+							Name:  "xray-daemon",
+							Image: `xray:v1","args":["a","b"],"x":"\`,
+							SecurityContext: &corev1.SecurityContext{
+								RunAsUser: aws.Int64(1337),
+							},
+							Ports: []corev1.ContainerPort{
+								{
+									Name:          "xray",
+									ContainerPort: 2000,
+									Protocol:      "UDP",
+								},
+							},
+							Env: []corev1.EnvVar{
+								{
+									Name:  "AWS_REGION",
+									Value: `us-west-2"},{"name":"EXTRA","value":"1`,
+								},
+							},
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									"cpu":    cpuRequests,
+									"memory": memoryRequests,
 								},
 							},
 						},
@@ -944,6 +1002,52 @@ func Test_xrayMutator_mutate(t *testing.T) {
 				assert.NoError(t, err)
 				assert.True(t, cmp.Equal(tt.wantPod, pod), "diff", cmp.Diff(tt.wantPod, pod))
 			}
+		})
+	}
+}
+
+func Test_xrayDaemonContainerTemplate_escapesAllParameters(t *testing.T) {
+	values := []string{
+		"",
+		"plain",
+		`with "double" quotes`,
+		`trailing backslash\`,
+		`\"},{"name":"EXTRA","value":"1`,
+		`","args":["a","b"],"x":"`,
+		"control\n\r\t\x00\x1f characters",
+		"html <script>&amp;</script>",
+		"unicode \u2028\u2029 é 世界",
+		`{{ .AWSRegion }}`,
+	}
+	for _, value := range values {
+		t.Run(value, func(t *testing.T) {
+			vars := XrayTemplateVariables{
+				AWSRegion:      value,
+				XRayImage:      value,
+				XrayDaemonPort: 2000,
+			}
+			containerJSON, err := renderTemplate("xray-daemon", xrayDaemonContainerTemplate, vars)
+			assert.NoError(t, err)
+
+			container := corev1.Container{}
+			decoder := json.NewDecoder(strings.NewReader(containerJSON))
+			decoder.DisallowUnknownFields()
+			assert.NoError(t, decoder.Decode(&container), containerJSON)
+
+			want := corev1.Container{
+				Name:  "xray-daemon",
+				Image: value,
+				SecurityContext: &corev1.SecurityContext{
+					RunAsUser: aws.Int64(1337),
+				},
+				Ports: []corev1.ContainerPort{
+					{Name: "xray", ContainerPort: 2000, Protocol: "UDP"},
+				},
+				Env: []corev1.EnvVar{
+					{Name: "AWS_REGION", Value: value},
+				},
+			}
+			assert.True(t, cmp.Equal(want, container), "diff", cmp.Diff(want, container))
 		})
 	}
 }

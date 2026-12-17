@@ -1,10 +1,12 @@
 package inject
 
 import (
+	"encoding/json"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"strings"
 	"testing"
 )
 
@@ -290,6 +292,88 @@ func Test_initProxyMutator_mutate(t *testing.T) {
 			},
 		},
 		{
+			name: "values with JSON special characters are escaped",
+			fields: fields{
+				mutatorConfig: initProxyMutatorConfig{
+					containerImage: `proxy:v7","args":["a","b"],"x":"`,
+					cpuRequests:    cpuRequests.String(),
+					memoryRequests: memoryRequests.String(),
+				},
+				proxyConfig: proxyConfig{
+					appPorts:           `80"},{"name":"EXTRA","value":"1`,
+					egressIgnoredIPs:   `192.168.0.1\`,
+					egressIgnoredPorts: "22\n\t<&>",
+					proxyEgressPort:    15001,
+					proxyIngressPort:   15000,
+					proxyUID:           1337,
+				},
+			},
+			args: args{
+				pod: &corev1.Pod{
+					Spec: corev1.PodSpec{
+						InitContainers: nil,
+					},
+				},
+			},
+			wantPod: &corev1.Pod{
+				Spec: corev1.PodSpec{
+					InitContainers: []corev1.Container{
+						{
+							Name:  "proxyinit",
+							Image: `proxy:v7","args":["a","b"],"x":"`,
+							SecurityContext: &corev1.SecurityContext{
+								Capabilities: &corev1.Capabilities{
+									Add: []corev1.Capability{
+										"NET_ADMIN",
+									},
+								},
+							},
+							Env: []corev1.EnvVar{
+								{
+									Name:  "APPMESH_START_ENABLED",
+									Value: "1",
+								},
+								{
+									Name:  "APPMESH_IGNORE_UID",
+									Value: "1337",
+								},
+								{
+									Name:  "APPMESH_ENVOY_INGRESS_PORT",
+									Value: "15000",
+								},
+								{
+									Name:  "APPMESH_ENVOY_EGRESS_PORT",
+									Value: "15001",
+								},
+								{
+									Name:  "APPMESH_APP_PORTS",
+									Value: `80"},{"name":"EXTRA","value":"1`,
+								},
+								{
+									Name:  "APPMESH_EGRESS_IGNORED_IP",
+									Value: `192.168.0.1\`,
+								},
+								{
+									Name:  "APPMESH_EGRESS_IGNORED_PORTS",
+									Value: "22\n\t<&>",
+								},
+								{
+									Name:  "APPMESH_ENABLE_IPV6",
+									Value: "1",
+								},
+							},
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									"cpu":    cpuRequests,
+									"memory": memoryRequests,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			name: "no-op when already contains proxyInit container",
 			fields: fields{
 				mutatorConfig: initProxyMutatorConfig{
@@ -389,6 +473,63 @@ func Test_containsProxyInitContainer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := containsProxyInitContainer(tt.args.pod)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_proxyInitContainerTemplate_escapesAllParameters(t *testing.T) {
+	values := []string{
+		"",
+		"plain",
+		`with "double" quotes`,
+		`trailing backslash\`,
+		`\"},{"name":"EXTRA","value":"1`,
+		`","args":["a","b"],"x":"`,
+		"control\n\r\t\x00\x1f characters",
+		"html <script>&amp;</script>",
+		"unicode \u2028\u2029 é 世界",
+		`{{ .AppPorts }}`,
+	}
+	for _, value := range values {
+		t.Run(value, func(t *testing.T) {
+			vars := InitContainerTemplateVariables{
+				AppPorts:           value,
+				EgressIgnoredIPs:   value,
+				EgressIgnoredPorts: value,
+				ProxyEgressPort:    15001,
+				ProxyIngressPort:   15000,
+				ProxyUID:           1337,
+				ContainerImage:     value,
+				EnableIPV6:         0,
+			}
+			containerJSON, err := renderTemplate("init", proxyInitContainerTemplate, vars)
+			assert.NoError(t, err)
+
+			container := corev1.Container{}
+			decoder := json.NewDecoder(strings.NewReader(containerJSON))
+			decoder.DisallowUnknownFields()
+			assert.NoError(t, decoder.Decode(&container), containerJSON)
+
+			want := corev1.Container{
+				Name:  "proxyinit",
+				Image: value,
+				SecurityContext: &corev1.SecurityContext{
+					Capabilities: &corev1.Capabilities{
+						Add: []corev1.Capability{"NET_ADMIN"},
+					},
+				},
+				Env: []corev1.EnvVar{
+					{Name: "APPMESH_START_ENABLED", Value: "1"},
+					{Name: "APPMESH_IGNORE_UID", Value: "1337"},
+					{Name: "APPMESH_ENVOY_INGRESS_PORT", Value: "15000"},
+					{Name: "APPMESH_ENVOY_EGRESS_PORT", Value: "15001"},
+					{Name: "APPMESH_APP_PORTS", Value: value},
+					{Name: "APPMESH_EGRESS_IGNORED_IP", Value: value},
+					{Name: "APPMESH_EGRESS_IGNORED_PORTS", Value: value},
+					{Name: "APPMESH_ENABLE_IPV6", Value: "0"},
+				},
+			}
+			assert.True(t, cmp.Equal(want, container), "diff", cmp.Diff(want, container))
 		})
 	}
 }
